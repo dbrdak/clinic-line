@@ -12,14 +12,8 @@ concurrency:
 
 jobs:
   checks:
-    name: Checks (${{ matrix.package }})
+    name: Workspace checks and agent tests
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        package: [agent, webapp]
-    defaults:
-      run:
-        working-directory: ${{ matrix.package }}
 
     steps:
       - name: Checkout code
@@ -27,8 +21,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.15.0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -45,8 +37,7 @@ jobs:
         run: pnpm run lint
 
       - name: Run agent checks
-        if: matrix.package == 'agent'
-        run: pnpm test
+        run: pnpm --filter clinicline-agent test
 
       - name: Build
         run: pnpm build

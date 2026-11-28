@@ -1,12 +1,13 @@
-import { Agent } from '@livekit/agents';
+import { Agent, type llm } from '@livekit/agents';
+import type { ClinicClient } from './clinic/clinic.client.ts';
 import { createLLM } from './models.ts';
 import { instructions } from './prompts.ts';
 import { registerTools } from './tools.ts';
 
-export function createAgent() {
+export function createAgent(options: { client?: ClinicClient; llm?: llm.LLM } = {}) {
 	return Agent.create({
 		instructions: instructions(),
-		llm: createLLM(),
-		tools: registerTools(),
+		llm: options.llm ?? createLLM(),
+		tools: registerTools(options.client),
 	});
 }

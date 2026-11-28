@@ -32,7 +32,11 @@ export default defineConfig([
     },
   },
   {
-    files: ['apps/*/src/**/*.{ts,tsx,mts,cts}', 'packages/*/src/**/*.{ts,tsx,mts,cts}'],
+    files: [
+      'apps/*/src/**/*.{ts,tsx,mts,cts}',
+      'apps/agent/tests/**/*.ts',
+      'packages/*/src/**/*.{ts,tsx,mts,cts}',
+    ],
 
     extends: [
       js.configs.recommended,

@@ -194,32 +194,28 @@ Useful experiments include comparing model response latency, changing tool descr
 
 ## Agent verification and diagnostics
 
-**Deterministic agent tests** cover tool behavior, verification, later approval, interrupted reviews, corrections, isolation, duplicate commits, and uncertain outcomes:
+**Offline agent tests** cover patient selection and isolation, appointment writes and ownership, availability, and LiveKit session wiring. They use fictional fixtures and require no credentials or running services.
 
 ```sh
-pnpm --dir agent test
+pnpm --filter clinicline-agent test
 ```
 
-**Model-driven simulations** use only the isolated demo:
+**Model-backed agent tests** cover revised booking confirmation, declined cancellation, recovery after an uncertain write, and ambiguous patient matches. They use the same fake clinic API and consume LiveKit Inference usage. Supply LiveKit credentials in the environment or `apps/agent/.env.local`.
 
 ```sh
-pnpm --dir agent simulate
+pnpm --filter clinicline-agent test:behavior
 ```
 
-The scenarios exercise booking, a corrected proposal, and Polish privacy behavior. Final-state checks inspect the saved appointment in addition to evaluating the conversation. Simulations consume LiveKit Inference usage.
+The cloud simulation workflow and scenarios still reference the former demo and need a fixture-backed entrypoint to run against the current agent.
 
 Run static checks and builds from the repository root:
 
 ```sh
-pnpm --dir webapp typecheck
-pnpm --dir webapp lint
-pnpm --dir webapp build
-pnpm --dir agent typecheck
-pnpm --dir agent lint
-pnpm --dir agent build
+pnpm check
+pnpm build
 ```
 
-The agent runs TypeScript directly; its build command performs type checking without emitting JavaScript. Dedicated frontend/backend test suites are intentionally outside the learning scope. CI is configured for both applications' checks, agent tests, and isolated simulations; cloud simulations require the configured LiveKit repository secrets. Prettier conventions are shared at the repository root.
+The agent runs TypeScript directly. Its build command performs type checking without emitting JavaScript. The checks workflow runs the offline agent suite on pull requests and pushes to `main`.
 
 The browser diagnostics display actual SDK connection and agent states, connection quality, reconnect counts, track counts, microphone state, elapsed time, and RPC activity. Agent-published per-message timings, interruption decisions, and tool/HTTP timings appear when measured; absent measurements are explicitly unavailable. Text tests and simulations do not establish microphone permissions, speech quality, or real audio interruption behavior—those require a browser voice call.
 
