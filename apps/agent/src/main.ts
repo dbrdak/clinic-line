@@ -8,30 +8,30 @@ import { createAgent } from './agent.ts';
 dotenv.config({ path: '.env.local', quiet: true });
 
 export default defineAgent({
-  entry: async (ctx) => {
-    const session = createSession();
+	entry: async (ctx) => {
+		const session = createSession();
 
-    await session.start({
-      agent: createAgent(),
-      room: ctx.room,
-      outputOptions: { transcriptionEnabled: false },
-      inputOptions: {
-        textEnabled: false,
-        noiseCancellation: audioEnhancement({ model: EnhancerModel.QuailVfS }),
-      },
-    });
+		await session.start({
+			agent: createAgent(),
+			room: ctx.room,
+			outputOptions: { transcriptionEnabled: false },
+			inputOptions: {
+				textEnabled: false,
+				noiseCancellation: audioEnhancement({ model: EnhancerModel.QuailVfS }),
+			},
+		});
 
-    await ctx.connect();
+		await ctx.connect();
 
-    session.generateReply({
-      instructions: `Greet briefly as Klara in Polish and ask how you can help with appointments.`,
-    });
-  },
+		session.generateReply({
+			instructions: `Greet briefly as Klara in Polish and ask how you can help with appointments.`,
+		});
+	},
 });
 
 cli.runApp(
-  new ServerOptions({
-    agent: fileURLToPath(import.meta.url),
-    agentName: 'klara',
-  }),
+	new ServerOptions({
+		agent: fileURLToPath(import.meta.url),
+		agentName: 'klara',
+	}),
 );

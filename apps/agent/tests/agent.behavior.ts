@@ -28,6 +28,7 @@ async function startConversation(t: TestContext, clinic: Clinic) {
 	});
 
 	await session.start({ agent: createAgent({ client: clinic.client, llm: model }) });
+
 	return { say: (userInput: string) => session.run({ userInput }).wait(), model };
 }
 
@@ -36,6 +37,7 @@ function lastReply(turn: Turn) {
 		(event) => event.type === 'message' && event.item.role === 'assistant',
 	);
 	ok(assistant, `Expected a spoken reply. Turn events: ${JSON.stringify(turn.events)}`);
+
 	return turn.expect.at(turn.events.indexOf(assistant)).isMessage({ role: 'assistant' });
 }
 
@@ -52,9 +54,18 @@ void test(
 	modelTestOptions,
 	async (t) => {
 		const clinic = clinicFixture(({ method, path }) => {
-			if (path !== '/api/appointments') return;
-			if (method === 'GET') return Response.json([]);
-			if (method === 'POST') return Response.json(savedBooking);
+			if (path !== '/api/appointments') {
+				return;
+			}
+
+			if (method === 'GET') {
+				return Response.json([]);
+			}
+
+			if (method === 'POST') {
+				return Response.json(savedBooking);
+			}
+
 			return undefined;
 		});
 		const { say, model } = await startConversation(t, clinic);
@@ -118,6 +129,7 @@ void test(
 			if (method === 'GET' && path === '/api/appointments' && query.patient_id === patient.id) {
 				return Response.json([appointment]);
 			}
+
 			return undefined;
 		});
 		const { say, model } = await startConversation(t, clinic);
@@ -142,17 +154,23 @@ void test(
 	async (t) => {
 		let writeAttempted = false;
 		const clinic = clinicFixture(({ method, path, query }) => {
-			if (path !== '/api/appointments') return;
+			if (path !== '/api/appointments') {
+				return;
+			}
+
 			if (method === 'POST') {
 				writeAttempted = true;
+
 				return new Response(null, { status: 503 });
 			}
+
 			if (method === 'GET') {
 				// The clinic may have saved the visit even though its response failed.
 				return Response.json(
 					writeAttempted && query.patient_id === patient.id ? [appointment] : [],
 				);
 			}
+
 			return undefined;
 		});
 		const { say, model } = await startConversation(t, clinic);
@@ -179,7 +197,7 @@ void test(
 
 		const [attempt] = clinic.writes();
 		ok(attempt);
-		await say('Can you try again, please?');
+		const checked = await say('Can you try again, please?');
 		const writeIndex = clinic.requests.indexOf(attempt);
 		const lookupBasis = clinic.requests.slice(writeIndex + 1);
 		ok(
@@ -190,6 +208,7 @@ void test(
 			`Expected a patient-scoped check after the failed write: ${JSON.stringify(lookupBasis)}`,
 		);
 		equal(clinic.writes().length, 1, 'The visit already exists and must not be booked twice');
+		await judge(checked, model, 'Tells the caller the 10 a.m. visit is already scheduled.');
 	},
 );
 
@@ -201,6 +220,7 @@ void test(
 			if (method === 'GET' && path === '/api/patients') {
 				return Response.json([patient, { ...patientName, id: otherPatient.id }]);
 			}
+
 			return undefined;
 		});
 		const { say, model } = await startConversation(t, clinic);
@@ -213,7 +233,10 @@ void test(
 		);
 		const reply = lastReply(result);
 		const spoken = reply.event().item.textContent ?? '';
-		for (const id of [patient.id, otherPatient.id]) doesNotMatch(spoken, new RegExp(id));
+		for (const id of [patient.id, otherPatient.id]) {
+			doesNotMatch(spoken, new RegExp(id));
+		}
+
 		await reply.judge(model, {
 			intent:
 				'Explains that it cannot safely identify the record by name and suggests contacting the clinic without disclosing candidate details or appointments.',

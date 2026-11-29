@@ -1,19 +1,35 @@
 import { llm } from '@livekit/agents';
 import { z } from 'zod';
+import { Temporal } from '@js-temporal/polyfill';
 import {
 	appointmentQuerySchema,
 	createAppointmentSchema,
 	createPatientSchema,
+	type Appointment,
+	type CreateAppointmentRequest,
 	type Patient,
 } from '@clinicline/contracts';
-import { ClinicClient } from './clinic.client.ts';
+import { ClinicClient, ClinicHttpError } from './clinic.client.ts';
 
 const dateRange = appointmentQuerySchema.pick({ starts_from: true, starts_to: true }).required();
 const appointmentId = z.uuid().describe('Appointment ID returned by getPatientAppointments.');
+const clinicTimeZone = 'Europe/Warsaw';
+
+function bookingKey({ patient_id, doctor_id, starts_at, ends_at }: CreateAppointmentRequest) {
+	const instant = (time: string) =>
+		/(?:Z|[+-]\d{2}:\d{2})$/.test(time)
+			? Temporal.Instant.from(time).epochMilliseconds
+			: Temporal.PlainDateTime.from(time).toZonedDateTime(clinicTimeZone, {
+					disambiguation: 'reject',
+				}).epochMilliseconds;
+
+	return JSON.stringify([patient_id, doctor_id, instant(starts_at), instant(ends_at)]);
+}
 
 export default class ClinicTools {
 	private currentPatient: Patient | undefined;
 	private readonly client: ClinicClient;
+	private readonly bookingAttempts = new Map<string, 'in_flight' | 'check_required'>();
 
 	constructor(client = new ClinicClient()) {
 		this.client = client;
@@ -54,6 +70,7 @@ export default class ClinicTools {
 					ctx.disallowInterruptions();
 					this.currentPatient = undefined;
 					this.currentPatient = await this.client.addPatient(patient);
+
 					return this.currentPatient;
 				},
 			}),
@@ -174,6 +191,7 @@ export default class ClinicTools {
 				execute: async ({ appointment_id }, { ctx }) => {
 					await this.ownAppointment(appointment_id);
 					ctx.disallowInterruptions();
+
 					return this.localTimes(
 						await this.client.updateAppointment(appointment_id, { status: 'cancelled' }),
 					);
@@ -185,16 +203,12 @@ export default class ClinicTools {
         Book a visit for the current patient after checking policy, doctors and occupied times,
         reviewing exact details and receiving confirmation.
         Use local ISO times without offset for clinic local time; server handles DST.
-        Returns the saved appointment. Do not retry after an uncertain write.
+        Returns the saved appointment. If a previous write is uncertain, check the patient's appointments.
+        If the result has already_scheduled, tell the caller the visit is already on the schedule.
         `,
 				parameters: createAppointmentSchema.omit({ patient_id: true }),
-				execute: async (appointment, { ctx }) => {
-					const patient_id = this.patientId();
-					ctx.disallowInterruptions();
-					return this.localTimes(
-						await this.client.createAppointment({ ...appointment, patient_id }),
-					);
-				},
+				execute: async (appointment, options) =>
+					await this.bookAppointment({ ...appointment, patient_id: this.patientId() }, options),
 			}),
 			llm.tool({
 				name: 'rescheduleAppointment',
@@ -219,6 +233,84 @@ export default class ClinicTools {
 				},
 			}),
 		];
+	}
+
+	private async bookAppointment(
+		request: CreateAppointmentRequest,
+		{ ctx, abortSignal }: llm.ToolOptions,
+	) {
+		let key: string;
+		try {
+			key = bookingKey(request);
+		} catch {
+			throw new llm.ToolError(
+				'That time is invalid or ambiguous in Warsaw. Ask for a different time.',
+			);
+		}
+
+		const attempt = this.bookingAttempts.get(key);
+
+		if (attempt === 'in_flight') {
+			throw new llm.ToolError('The clinic is still processing this booking.');
+		}
+
+		if (attempt === 'check_required') {
+			return await this.checkExistingBooking(request, key, abortSignal);
+		}
+
+		ctx.disallowInterruptions();
+		this.bookingAttempts.set(key, 'in_flight');
+
+		let saved: Appointment;
+		try {
+			saved = await this.client.createAppointment(request);
+		} catch (error) {
+			if (error instanceof ClinicHttpError && (error.status === 400 || error.status === 409)) {
+				this.bookingAttempts.delete(key);
+				throw new llm.ToolError(
+					error.status === 409
+						? 'That slot is unavailable. Offer another time.'
+						: 'The clinic rejected the appointment details. Review them before trying again.',
+				);
+			}
+
+			this.bookingAttempts.set(key, 'check_required');
+			throw new llm.ToolError(
+				'The clinic did not confirm the booking. Tell the caller the outcome is uncertain. If asked to try again, check their appointments first.',
+			);
+		}
+
+		this.bookingAttempts.delete(key);
+
+		return this.localTimes(saved);
+	}
+
+	private async checkExistingBooking(
+		{ patient_id, doctor_id }: CreateAppointmentRequest,
+		key: string,
+		abortSignal: AbortSignal,
+	) {
+		let appointments: Appointment[];
+		try {
+			appointments = await this.client.getAppointments(
+				{ patient_id, doctor_id, status: 'scheduled' },
+				abortSignal,
+			);
+		} catch {
+			throw new llm.ToolError('The appointment lookup failed. The booking is still unconfirmed.');
+		}
+
+		const saved = appointments.find(
+			(visit) => visit.status === 'scheduled' && bookingKey(visit) === key,
+		);
+
+		if (!saved) {
+			throw new llm.ToolError(
+				'No matching appointment is visible yet. The booking is still unconfirmed.',
+			);
+		}
+
+		return { ...this.localTimes(saved), already_scheduled: true };
 	}
 
 	private patientId() {
@@ -250,14 +342,14 @@ export default class ClinicTools {
 
 	private localTimes<T extends { starts_at: string; ends_at: string }>(appointment: T) {
 		const format = new Intl.DateTimeFormat('en-GB', {
-			timeZone: 'Europe/Warsaw',
+			timeZone: clinicTimeZone,
 			dateStyle: 'medium',
 			timeStyle: 'short',
 		});
 
 		return {
 			...appointment,
-			time_zone: 'Europe/Warsaw',
+			time_zone: clinicTimeZone,
 			starts_at_local: format.format(new Date(appointment.starts_at)),
 			ends_at_local: format.format(new Date(appointment.ends_at)),
 		};

@@ -20,6 +20,7 @@ class ScriptedStream extends llm.LLMStream {
 
 	protected override run(): Promise<void> {
 		this.queue.put(this.chunk);
+
 		return Promise.resolve();
 	}
 }
@@ -40,6 +41,7 @@ class ScriptedLLM extends llm.LLM {
 		const delta = this.script.shift();
 		ok(delta, 'Unexpected model generation');
 		const options = { chatCtx, connOptions: connOptions ?? DEFAULT_API_CONNECT_OPTIONS };
+
 		return new ScriptedStream(this, toolCtx === undefined ? options : { ...options, toolCtx }, {
 			id: `script-${this.script.length}`,
 			delta,
@@ -59,7 +61,10 @@ void test(
 	{ timeout: 10_000 },
 	async (t) => {
 		const clinic = clinicFixture(({ method, path }) => {
-			if (method === 'POST' && path === '/api/appointments') return Response.json(savedBooking);
+			if (method === 'POST' && path === '/api/appointments') {
+				return Response.json(savedBooking);
+			}
+
 			return undefined;
 		});
 		const script: llm.ChoiceDelta[] = [

@@ -13,6 +13,15 @@ import {
 import { patientSchema, type Patient } from '@clinicline/contracts/patients';
 import type { z } from 'zod';
 
+export class ClinicHttpError extends Error {
+	readonly status: number;
+
+	constructor(status: number) {
+		super(`Clinic API request failed (HTTP ${status}).`);
+		this.status = status;
+	}
+}
+
 export class ClinicClient {
 	private readonly baseUrl: URL;
 	private readonly fetcher: typeof fetch;
@@ -106,11 +115,15 @@ export class ClinicClient {
 		});
 
 		if (!response.ok) {
-			throw new Error(`Clinic API request failed (HTTP ${response.status}).`);
+			throw new ClinicHttpError(response.status);
 		}
 
 		const result = schema.safeParse(await response.json());
-		if (!result.success) throw new Error('Clinic API returned an invalid response.');
+
+		if (!result.success) {
+			throw new Error('Clinic API returned an invalid response.');
+		}
+
 		return result.data;
 	}
 }

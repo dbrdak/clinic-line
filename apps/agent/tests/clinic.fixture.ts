@@ -58,7 +58,9 @@ interface ClinicRequest {
 	body: unknown;
 }
 
-export function clinicFixture(respond?: (request: ClinicRequest) => Response | undefined) {
+export function clinicFixture(
+	respond?: (request: ClinicRequest) => Response | Promise<Response> | undefined,
+) {
 	const requests: ClinicRequest[] = [];
 	const unexpected: ClinicRequest[] = [];
 
@@ -72,7 +74,10 @@ export function clinicFixture(respond?: (request: ClinicRequest) => Response | u
 		};
 		requests.push(request);
 		const override = respond?.(request);
-		if (override) return Promise.resolve(override);
+
+		if (override) {
+			return Promise.resolve(override);
+		}
 
 		switch (`${request.method} ${request.path}`) {
 			case 'GET /api/clinic':
@@ -85,6 +90,7 @@ export function clinicFixture(respond?: (request: ClinicRequest) => Response | u
 				return Promise.resolve(Response.json(patient));
 			default:
 				unexpected.push(request);
+
 				return Promise.reject(
 					new Error(`Unexpected fixture request: ${request.method} ${request.path}`),
 				);

@@ -27,13 +27,18 @@ function registerCall(client: ClinicClient) {
 		args: Parameters<llm.FunctionTool['execute']>[0] = {},
 	): Promise<unknown> => {
 		const tool = tools.find((candidate) => candidate.name === name) as llm.FunctionTool | undefined;
-		if (!tool) throw new Error(`Unregistered clinic tool: ${name}`);
+
+		if (!tool) {
+			throw new Error(`Unregistered clinic tool: ${name}`);
+		}
+
 		const functionCall = llm.FunctionCall.create({
 			callId: name,
 			name,
 			args: JSON.stringify(args),
 		});
 		const ctx = new voice.RunContext(session, voice.SpeechHandle.create(), functionCall);
+
 		return await tool.execute(args, {
 			ctx,
 			toolCallId: name,
@@ -44,7 +49,10 @@ function registerCall(client: ClinicClient) {
 
 void test('selects the unique patient and scopes their appointment lookup', async () => {
 	const fixture = clinicFixture(({ path }) => {
-		if (path === '/api/appointments') return Response.json([appointment]);
+		if (path === '/api/appointments') {
+			return Response.json([appointment]);
+		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -80,12 +88,16 @@ for (const { label, result, error } of [
 	void test(`clears the previous patient selection when the lookup is ${label}`, async () => {
 		let lookups = 0;
 		const fixture = clinicFixture(({ path }) => {
-			if (path === '/api/patients' && ++lookups === 2) return result();
+			if (path === '/api/patients' && ++lookups === 2) {
+				return result();
+			}
+
 			return undefined;
 		});
-		const call = registerCall(fixture.client);
-		await call('getPatient', patientName);
 
+		const call = registerCall(fixture.client);
+
+		await call('getPatient', patientName);
 		await rejects(call('getPatient', patientName), error);
 		await rejects(call('getPatientAppointments'), /Select the current patient/);
 		deepStrictEqual(
@@ -97,7 +109,10 @@ for (const { label, result, error } of [
 
 void test('booking uses the selected patient and a fresh call has no selection', async () => {
 	const fixture = clinicFixture(({ method, path }) => {
-		if (method === 'POST' && path === '/api/appointments') return Response.json(savedBooking);
+		if (method === 'POST' && path === '/api/appointments') {
+			return Response.json(savedBooking);
+		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -122,6 +137,83 @@ void test('booking uses the selected patient and a fresh call has no selection',
 	]);
 });
 
+void test('a repeat call cannot write while the first booking is in flight', async () => {
+	const pending = Promise.withResolvers<Response>();
+	const fixture = clinicFixture(({ method, path }) =>
+		method === 'POST' && path === '/api/appointments' ? pending.promise : undefined,
+	);
+	const call = registerCall(fixture.client);
+	await call('getPatient', patientName);
+
+	const first = call('bookAppointment', booking);
+	const repeat = rejects(call('bookAppointment', booking), /still processing/);
+	pending.resolve(Response.json(savedBooking));
+	await Promise.all([first, repeat]);
+	strictEqual(fixture.writes().length, 1);
+});
+
+for (const outcome of ['found', 'missing', 'lookup failed'] as const) {
+	void test(`checks an uncertain booking without writing again when the visit is ${outcome}`, async () => {
+		const fixture = clinicFixture(({ method, path }) => {
+			if (path !== '/api/appointments') {
+				return undefined;
+			}
+
+			if (method === 'POST' || outcome === 'lookup failed') {
+				return new Response(null, { status: 503 });
+			}
+
+			return Response.json(outcome === 'found' ? [appointment, savedBooking] : []);
+		});
+		const call = registerCall(fixture.client);
+		await call('getPatient', patientName);
+		await rejects(call('bookAppointment', booking), /did not confirm the booking/);
+
+		const result = call('bookAppointment', {
+			doctor_id: doctor.id,
+			starts_at: '2030-05-07T09:00:00Z',
+			ends_at: '2030-05-07T11:30:00+02:00',
+		});
+
+		if (outcome === 'found') {
+			deepStrictEqual(await result, {
+				...savedBooking,
+				time_zone: 'Europe/Warsaw',
+				starts_at_local: '7 May 2030, 11:00',
+				ends_at_local: '7 May 2030, 11:30',
+				already_scheduled: true,
+			});
+		} else {
+			await rejects(result, /booking is still unconfirmed/);
+		}
+
+		deepStrictEqual(fixture.requests.at(-1)?.query, {
+			patient_id: patient.id,
+			doctor_id: doctor.id,
+			status: 'scheduled',
+		});
+		strictEqual(fixture.writes().length, 1);
+	});
+}
+
+void test('a definite slot conflict allows a later booking attempt for that slot', async () => {
+	let attempts = 0;
+	const fixture = clinicFixture(({ method, path }) => {
+		if (method === 'POST' && path === '/api/appointments') {
+			return ++attempts === 1 ? new Response(null, { status: 409 }) : Response.json(savedBooking);
+		}
+
+		return undefined;
+	});
+	const call = registerCall(fixture.client);
+	await call('getPatient', patientName);
+
+	await rejects(call('bookAppointment', booking), /slot is unavailable/);
+	await call('bookAppointment', booking);
+	strictEqual(fixture.writes().length, 2);
+	deepStrictEqual(fixture.unexpected, []);
+});
+
 void test('registration selects the saved patient and a failed registration clears it', async () => {
 	const otherName = { first_name: otherPatient.first_name, last_name: otherPatient.last_name };
 	let registrations = 0;
@@ -131,7 +223,11 @@ void test('registration selects the saved patient and a failed registration clea
 				? Response.json(otherPatient)
 				: new Response(null, { status: 503 });
 		}
-		if (method === 'GET' && path === '/api/appointments') return Response.json([]);
+
+		if (method === 'GET' && path === '/api/appointments') {
+			return Response.json([]);
+		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -153,7 +249,10 @@ void test('registration selects the saved patient and a failed registration clea
 
 void test('cannot cancel or reschedule a visit outside the selected patient’s appointment list', async () => {
 	const fixture = clinicFixture(({ path, query }) => {
-		if (path === '/api/appointments' && query.patient_id === patient.id) return Response.json([]);
+		if (path === '/api/appointments' && query.patient_id === patient.id) {
+			return Response.json([]);
+		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -176,6 +275,7 @@ void test('cannot reschedule a cancelled appointment', async () => {
 		if (path === '/api/appointments' && query.patient_id === patient.id) {
 			return Response.json([{ ...appointment, status: 'cancelled' }]);
 		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -208,7 +308,11 @@ for (const { name, args, body, saved } of [
 			if (request.path === '/api/appointments' && request.query.patient_id === patient.id) {
 				return Response.json([appointment]);
 			}
-			if (request.method === 'PATCH' && request.path === path) return Response.json(saved);
+
+			if (request.method === 'PATCH' && request.path === path) {
+				return Response.json(saved);
+			}
+
 			return undefined;
 		});
 		const call = registerCall(fixture.client);
@@ -225,6 +329,7 @@ for (const { name, args, body, saved } of [
 			{ method: 'PATCH', path, query: {}, body },
 		]);
 		deepStrictEqual(fixture.writes().length, 1);
+
 		if (name === 'cancelAppointment') {
 			deepStrictEqual(result, {
 				...saved,
@@ -249,6 +354,7 @@ void test('availability forwards the local day, returns only busy times, and sur
 		if (path === '/api/appointments') {
 			return available ? Response.json([appointment]) : new Response(null, { status: 503 });
 		}
+
 		return undefined;
 	});
 	const call = registerCall(fixture.client);
@@ -270,6 +376,7 @@ void test('availability forwards the local day, returns only busy times, and sur
 	available = false;
 	await rejects(call('getDoctorAppointmentsByDate', query), (error: Error) => {
 		match(error.message, /HTTP 503/);
+
 		return true;
 	});
 	strictEqual(fixture.requests.length, 2);
