@@ -206,7 +206,15 @@ pnpm --filter clinicline-agent test
 pnpm --filter clinicline-agent test:behavior
 ```
 
-The cloud simulation workflow and scenarios still reference the former demo and need a fixture-backed entrypoint to run against the current agent.
+**LiveKit text simulations** cover corrected bookings in Polish, rescheduling one of two visits, and recovery after an uncertain booking write. They run the real agent against fictional clinic data. Each run checks the resulting appointments as well as the conversation. The workflow runs on pushes to `main` and on demand using the configured LiveKit secrets.
+
+To run locally, use a linked LiveKit Cloud project or export the LiveKit credentials before running the CLI:
+
+```sh
+pnpm --filter @clinicline/contracts build
+cd apps/agent
+lk agent simulate text --scenarios scenarios.yaml tests/simulate.ts
+```
 
 Run static checks and builds from the repository root:
 
